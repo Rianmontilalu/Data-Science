@@ -1,0 +1,198 @@
+---
+title: "Final Project DS ARIMA"
+author: "Alpine"
+date: "2024-12-28"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(forecast)
+library(tseries)
+library(ggplot2)
+library(readr)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+```
+
+# 1. Load dan persiapan data
+```{r}
+#import data
+data <- read_csv("C:/Informatika Sem. 7/Data Science Part 2/projek/air_quality_data_sorted.csv", show_col_types = FALSE)
+
+# Konversi kolom date ke format Date
+data$date <- as.Date(data$date, format = "%Y-%m-%d")
+
+# Split data menjadi pelatihan (training) dan pengujian (testing)
+train_size <- floor(0.8 * nrow(data))
+train_data <- data[1:train_size, ]
+test_data <- data[(train_size + 1):nrow(data), ]
+```
+
+# 2. Walk-Forward Validation
+```{r}
+# Fungsi Walk-Forward Validation
+walk_forward_arima <- function(train, test) {
+  forecasts <- numeric(length(test))
+  
+  for (i in 1:length(test)) {
+    # Gunakan data pelatihan hingga iterasi saat ini
+    current_train <- c(train, test[1:(i - 1)])
+    
+    # Fit model ARIMA
+    fit <- auto.arima(current_train, seasonal = FALSE)
+    
+    # Prediksi nilai berikutnya
+    forecasts[i] <- forecast(fit, h = 1)$mean
+  }
+  
+  return(forecasts)
+}
+
+# Aplikasikan Walk-Forward Validation
+train_values <- train_data$pm25
+test_values <- test_data$pm25
+forecasts <- walk_forward_arima(train_values, test_values)
+```
+
+# 3. Evaluasi dengan metrik kesalahan
+```{r}
+# Hitung metrik kesalahan
+mae <- mean(abs(test_values - forecasts))
+mse <- mean((test_values - forecasts)^2)
+rmse <- sqrt(mse)
+
+# Tampilkan hasil evaluasi
+cat("MAE:", mae, "\n")
+cat("MSE:", mse, "\n")
+cat("RMSE:", rmse, "\n")
+```
+# 4. Analisis Residual
+```{r}
+# Fit model ARIMA pada data pelatihan
+fit <- auto.arima(train_values, seasonal = FALSE)
+
+# Hitung residual
+residuals <- residuals(fit)
+
+# Plot residuals
+plot(residuals, main = "Residuals Plot")
+acf(residuals, main = "ACF of Residuals")
+
+# Uji normalitas residual
+shapiro.test(residuals)
+```
+
+# 5.Pengujian Out-of-Sample
+```{r}
+# Bandingkan prediksi dengan data aktual
+comparison <- data.frame(
+  Actual = test_values,
+  Predicted = forecasts
+)
+
+# Tampilkan hasil
+print(comparison)
+```
+
+# 6. Perbandingan dengan model baseline
+```{r}
+# Model baseline: Mean atau Naive Forecast
+baseline <- mean(train_values)
+baseline_forecasts <- rep(baseline, length(test_values))
+
+# Evaluasi baseline
+baseline_mae <- mean(abs(test_values - baseline_forecasts))
+baseline_rmse <- sqrt(mean((test_values - baseline_forecasts)^2))
+
+cat("Baseline MAE:", baseline_mae, "\n")
+cat("Baseline RMSE:", baseline_rmse, "\n")
+```
+
+# 7. Visualisasi Prediksi
+```{r}
+# Plot prediksi vs aktual
+comparison <- data.frame(
+  Date = test_data$date,
+  Actual = test_values,
+  Predicted = forecasts
+)
+
+ggplot(comparison, aes(x = Date)) +
+  geom_line(aes(y = Actual, color = "Actual")) +
+  geom_line(aes(y = Predicted, color = "Predicted")) +
+  labs(title = "Prediksi vs Aktual", y = "PM2.5", color = "Legend") +
+  theme_minimal()
+```
+
+# 8. Fine-Tuning Model
+```{r}
+# Coba model ARIMA dengan parameter berbeda
+fit_tuned <- arima(train_values, order = c(2, 1, 2))  # Contoh (p, d, q)
+
+# Validasi ulang dengan model fine-tuned
+forecasts_tuned <- numeric(length(test_values))
+
+for (i in 1:length(test_values)) {
+  current_train <- c(train_values, test_values[1:(i - 1)])
+  fit <- arima(current_train, order = c(2, 1, 2))
+  forecasts_tuned[i] <- forecast(fit, h = 1)$mean
+}
+
+# Evaluasi model fine-tuned
+mae_tuned <- mean(abs(test_values - forecasts_tuned))
+cat("Fine-Tuned MAE:", mae_tuned, "\n")
+```
+
+# 9. Visualisasi Fine-Tuning Model
+```{r}
+# Fine-tuned comparison
+comparison_tuned <- data.frame(
+  Date = test_data$date,
+  Actual = test_values,
+  ARIMA_Predicted = forecasts,
+  Fine_Tuned_Predicted = forecasts_tuned
+)
+
+# Plot prediksi fine-tuned
+ggplot(comparison_tuned, aes(x = Date)) +
+  geom_line(aes(y = Actual, color = "Actual")) +
+  geom_line(aes(y = ARIMA_Predicted, color = "ARIMA Predicted")) +
+  geom_line(aes(y = Fine_Tuned_Predicted, color = "Fine-Tuned Predicted"), linetype = "dotted") +
+  labs(title = "Performa Model ARIMA Fine-Tuned",
+       x = "Tanggal", y = "PM2.5",
+       color = "Legend") +
+  theme_minimal()
+```
+
+```{r}
+# Gabungkan data train dan test untuk model final
+final_data <- data$pm25
+
+# Fit model ARIMA dengan parameter terbaik
+final_model <- arima(final_data, order = c(2, 1, 2))  # Ganti (2, 1, 2) dengan parameter fine-tuned terbaik
+```
+
+10 Prediksi 30 hari kedepan
+```{r}
+# Prediksi 30 hari ke depan
+future_forecast <- forecast(final_model, h = 30)
+
+future_table <- future_forecast %>%
+  rename(
+    "Tanggal" = Date,
+    "Prediksi PM2.5" = Predicted_PM25,
+    "Batas Bawah (80%)" = Lower_80,
+    "Batas Atas (80%)" = Upper_80,
+    "Batas Bawah (95%)" = Lower_95,
+    "Batas Atas (95%)" = Upper_95
+  )
+
+# Cetak tabel ke console
+kable(future_table, caption = "Prediksi PM2.5 untuk 30 Hari Mendatang") %>%
+  kable_styling(bootstrap_options = c("striped", "hover", "condensed"), full_width = FALSE)
+```
